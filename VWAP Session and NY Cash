@@ -1,0 +1,139 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © cylum88
+
+//@version=6
+indicator("VWAP Session and NY Cash", overlay = true)
+
+//User Inputs
+i_Session_color = input.color(color.new(#fceb00, 5), title = "Color", group = "Session VWAP")
+i_Session_width = input.int(1, title= "Line Width", group = "Session VWAP")
+i_Session_showlabel = input.bool(true, title= "Show Label", group = "Session VWAP" )
+i_Session_label = input.string("sVWAP", title= "Label", group = "Session VWAP" )
+i_Session_labelOffset = input.int(0, title= "Offset Label", group = "Session VWAP")
+i_Session_txtSize = str.lower(input.string("Normal", title = "Label Text Size", options = ["Tiny","Small","Normal","Large","Huge"], group = "Session VWAP"))
+i_Session_showPriceScale = input.bool(true, title= "Show in Price Scale", group = "Session VWAP" )
+
+i_NY_color = input.color(color.new(#fd8f00, 5), title = "Color", group = "NY VWAP")
+i_NY_width = input.int(1, title= "Line Width", group = "NY VWAP")
+i_NY_showlabel = input.bool(true, title= "Show Label", group = "NY VWAP" )
+i_NY_label = input.string("cVWAP", title= "Label", group = "NY VWAP" )
+i_NY_labelOffset = input.int(0, title= "Offset Label", group = "NY VWAP")
+i_NY_txtSize = str.lower(input.string("Normal", title = "Label Text Size", options = ["Tiny","Small","Normal","Large","Huge"], group = "NY VWAP"))
+i_NY_showPriceScale = input.bool(true, title= "Show in Price Scale", group = "NY VWAP" )
+
+invis = color.rgb(0,0,0,100)
+
+//UDT
+type myVWAP
+    label lab
+    int lab_offset
+    bool isActive = true
+    float cumPV = 0.0
+    float cumVol = 0.0
+    float vwap = na
+
+
+var myVWAP sessionVWAP = myVWAP.new(label.new(bar_index, 0.0, text="", style=label.style_label_left, color=invis, textcolor=color.new(i_Session_color, 0), size=i_Session_txtSize),i_Session_labelOffset)
+var myVWAP cashVWAP1 = myVWAP.new(label.new(bar_index, 0.0, text=i_NY_label, style=label.style_label_left, color=invis, textcolor=color.new(i_NY_color, 0), size=i_NY_txtSize), i_NY_labelOffset)
+var myVWAP cashVWAP2 = myVWAP.new(cashVWAP1.lab, i_NY_labelOffset, isActive = false)
+var sessionVWAPdisplay = i_Session_showPriceScale ? display.pane + display.data_window + display.status_line + display.price_scale: display.pane + display.data_window + display.status_line
+var cashVWAPdisplay = i_NY_showPriceScale ? display.data_window + display.status_line + display.price_scale: display.data_window + display.status_line
+
+var int activeCashVWAP = 1
+var bool showSessionVWAP = false
+var bool firstRun = true
+
+var bool ranOnce = false // used to detect extended hour candles
+
+//session 1800 - 1800//1600
+//NY 0930 - 1800
+
+//Functions
+resetVWAP(vwap) =>
+    vwap.cumPV := 0.0
+    vwap.cumVol := 0.0
+    vwap.vwap := 0.0
+
+updateVWAP(vwap) =>
+    if vwap.isActive
+        vwap.cumPV += hlc3 * volume
+        vwap.cumVol += volume
+        vwap.vwap := vwap.cumVol > 0 ? vwap.cumPV / vwap.cumVol : na
+
+        vwap.lab.set_x(bar_index+ vwap.lab_offset)
+        vwap.lab.set_y(vwap.vwap)
+        label.set_tooltip(vwap.lab,str.tostring( vwap.vwap, format.mintick))
+
+oldSchoolVWAP(vwap, vwapPeriod) =>
+    vwap.vwap := ta.vwap(hlc3, timeframe.change(vwapPeriod) )
+    vwap.lab.set_x(bar_index+ vwap.lab_offset)
+    vwap.lab.set_y(vwap.vwap)
+    label.set_tooltip(vwap.lab,str.tostring( vwap.vwap, format.mintick))
+
+//Cash VWAP
+bool isExtSession = not na(time(timeframe.period, "1800-0929", "America/New_York"))
+bool isMarket = not na(time(timeframe.period, "0930-1600", "America/New_York"))
+bool openingCandle = isMarket and (isMarket != isMarket[1])
+
+if firstRun
+    firstRun := false
+    if timeframe.isdaily or timeframe.isweekly
+        label.set_text(sessionVWAP.lab, i_Session_label)
+        label.delete(cashVWAP1.lab)
+
+//Set VWAP calculation reference
+if timeframe.isdaily
+    oldSchoolVWAP(sessionVWAP, "1W") 
+else if timeframe.isweekly
+    oldSchoolVWAP(sessionVWAP, "1M") 
+else if timeframe.isintraday
+
+    if session.islastbar_regular //fix for commons to flag session end
+        isMarket := false
+
+    if openingCandle
+        //swap active vwap
+        if activeCashVWAP == 1
+            activeCashVWAP :=2
+            cashVWAP1.isActive := false
+            cashVWAP2.isActive := true
+            resetVWAP(cashVWAP1)
+            resetVWAP(cashVWAP2)
+            updateVWAP(cashVWAP2)
+        else
+            activeCashVWAP :=1
+            cashVWAP1.isActive := true
+            cashVWAP2.isActive := false
+            resetVWAP(cashVWAP2)
+            resetVWAP(cashVWAP1)
+            updateVWAP(cashVWAP1)
+    else
+        updateVWAP(cashVWAP1)
+        updateVWAP(cashVWAP2)
+
+    //Session VWAP
+
+    //check for any extended session candles
+    if isExtSession and not ranOnce
+        ranOnce := true
+        showSessionVWAP := true
+        label.set_text(sessionVWAP.lab, i_Session_label )
+
+    //check that for new session
+    if showSessionVWAP
+        if timeframe.change("1D") 
+            resetVWAP(sessionVWAP)
+            updateVWAP(sessionVWAP)
+        else 
+            updateVWAP(sessionVWAP)
+
+            //Prevents the session plots from connecting, blocking wicks on candles
+            if session.islastbar 
+                sessionVWAP.vwap := na
+
+
+
+plot(sessionVWAP.vwap, title="Session VWAP", color= i_Session_color, linewidth=i_Session_width, style=plot.style_linebr, display = sessionVWAPdisplay)
+plot(cashVWAP1.isActive?cashVWAP1.vwap:cashVWAP2.vwap, title="Cash VWAP", color= i_NY_color, linewidth=i_NY_width, style=plot.style_linebr, display = cashVWAPdisplay)
+plot(cashVWAP1.isActive?cashVWAP1.vwap:na, title="Cash VWAP1", color= i_NY_color, linewidth=i_NY_width, style=plot.style_linebr, display = display.pane)
+plot(cashVWAP2.isActive?cashVWAP2.vwap:na, title="Cash VWAP2", color= i_NY_color, linewidth=i_NY_width, style=plot.style_linebr, display = display.pane)
